@@ -1,7 +1,8 @@
-# Terminal Jarvis for Codex - installer (Windows).
-# Gives the Codex CLI a Jarvis-style persona, a status bar with the model and your 5-hour / weekly limits,
-# and a "Jarvis - Codex" Windows Terminal profile with the Jarvis colours and backdrop.
-# Nothing is sent anywhere and no API keys are needed: Codex keeps using your own ChatGPT login.
+# Terminal Jarvis - installer (Windows). Works with the Codex CLI, Claude Code, or both (whichever is installed).
+# Codex: a Jarvis persona, a status bar with the model and your 5-hour / weekly limits, a "Jarvis - Codex" profile.
+# Claude Code: a "Jarvis - Claude" profile that starts Claude with the persona + voice hook loaded by flags,
+# so your normal "claude" sessions stay exactly as they were.
+# Nothing is sent anywhere and no API keys are needed: each tool keeps using your own login.
 # Run:  powershell -ExecutionPolicy Bypass -File install.ps1
 #   (optional, no prompts:  -User "Alex" -Assistant "Jarvis" -Address "sir" -Voice windows|fish|none
 #    -FishVoiceId <id> [-FishModel s1] [-FishKeySlot <existing Credential Manager entry>])
@@ -26,15 +27,23 @@ function Ask($q, $def) {
 }
 
 Say ""
-Say "  TERMINAL JARVIS  //  Codex edition"
-Say "  ----------------------------------"
+Say "  TERMINAL JARVIS  //  Codex + Claude Code"
+Say "  ----------------------------------------"
 Say ""
 
 # --- checks ---------------------------------------------------------------
 $ShimDir = Join-Path $InstallDir "bin"
 $codex = Get-Command codex -CommandType Application, ExternalScript -All -ErrorAction SilentlyContinue |
   Where-Object { (Split-Path -Parent $_.Source).TrimEnd('\') -ne $ShimDir.TrimEnd('\') } | Select-Object -First 1
-if (-not $codex) { Say "  ! Codex CLI not found on PATH. Install it first (npm i -g @openai/codex), then re-run." "Yellow"; exit 1 }
+$claude = Get-Command claude -CommandType Application -All -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $claude -and (Test-Path (Join-Path $Home_ ".local\bin\claude.exe"))) { $claude = Get-Item (Join-Path $Home_ ".local\bin\claude.exe") | Select-Object @{ n = "Source"; e = { $_.FullName } } }
+if (-not $codex -and -not $claude) {
+  Say "  ! Neither Claude Code nor the Codex CLI was found. Install one first, then re-run:" "Yellow"
+  Say "      Claude Code:  irm https://claude.ai/install.ps1 | iex      (then run  claude  once and sign in)" "Yellow"
+  Say "      Codex CLI:    npm i -g @openai/codex                     (then run  codex  once and sign in)" "Yellow"
+  exit 1
+}
+Say ("  Found: " + ((@($(if ($claude) { "Claude Code" }), $(if ($codex) { "Codex CLI" })) | Where-Object { $_ }) -join " + ")) "DarkGray"
 $wtPkg = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Packages") -Directory -Filter "Microsoft.WindowsTerminal*" -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $wtPkg) { Say "  ! Windows Terminal not found. Install it from the Microsoft Store, then re-run." "Yellow"; exit 1 }
 
@@ -45,13 +54,25 @@ if (-not $Address) { $Address = Ask "  How should $Assistant address you (sir, m
 $Assistant = ($Assistant -replace '[^\p{L}\p{N} \-]', '').Trim(); if (-not $Assistant) { $Assistant = "Jarvis" }
 
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
-$state = @{ user = $User; assistant = $Assistant; address = $Address; installed = (Get-Date).ToString("s"); codex_exe = $codex.Source }
+$state = @{ user = $User; assistant = $Assistant; address = $Address; installed = (Get-Date).ToString("s") }
+if ($codex) { $state.codex_exe = $codex.Source }
+if ($claude) { $state.claude_exe = $claude.Source }
+$personaTpl = [IO.File]::ReadAllText((Join-Path $Kit "persona.md"), $Utf8)
+$personaTpl = $personaTpl.Replace("{{ASSISTANT}}", $Assistant).Replace("{{USER}}", $User).Replace("{{ADDRESS}}", $Address)
 
+# --- 1a. Claude Code persona: a file the Jarvis profile passes with --append-system-prompt-file ---
+if ($claude) {
+  $cp = $personaTpl.Replace("{{TOOL}}", "Claude Code").Replace("In every session you are", "In this session you are").Trim()
+  $cp += "`r`nYour opening paragraph is read aloud, so keep it plain prose."
+  [IO.File]::WriteAllText((Join-Path $InstallDir "persona-claude.md"), $cp + "`r`n", $Utf8)
+  Say "  + Persona (Claude Code): $Assistant - only in the $Assistant window; plain 'claude' is unchanged" "Green"
+}
+
+if ($codex) {
 # --- 1. persona: a marked block in ~/.codex/AGENTS.md (Codex reads it in every session) ---
 New-Item -ItemType Directory -Force $CodexDir | Out-Null
 $agents = Join-Path $CodexDir "AGENTS.md"
-$persona = [IO.File]::ReadAllText((Join-Path $Kit "persona.md"), $Utf8)
-$persona = $persona.Replace("{{ASSISTANT}}", $Assistant).Replace("{{USER}}", $User).Replace("{{ADDRESS}}", $Address)
+$persona = $personaTpl.Replace("{{TOOL}}", "Codex")
 $block = "<!-- terminal-jarvis:start -->`r`n" + $persona.Trim() + "`r`n<!-- terminal-jarvis:end -->"
 $existing = ""
 if (Test-Path $agents) {
@@ -89,41 +110,46 @@ if ($tuiIdx -lt 0) {
 }
 [IO.File]::WriteAllLines($cfg, $out, $Utf8)
 Say "  + Status bar: model, 5-hour limit, weekly limit, context left, folder" "Green"
+}
 
-# --- 3. backdrop with the assistant's name ----------------------------------
+# --- 3. backdrop with the assistant's name (one per channel) ------------------------
 Add-Type -AssemblyName System.Drawing
-$img = [System.Drawing.Image]::FromFile((Join-Path $Kit "assets\backdrop-base.png"))
-$bmp = New-Object System.Drawing.Bitmap $img
-$img.Dispose()
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = "AntiAlias"; $g.TextRenderingHint = "AntiAliasGridFit"
 $letters = $Assistant.ToUpper() -replace ' ', ''
 $title = if ($letters.Length -le 8) { (($letters.ToCharArray()) -join ".") + "." } else { $Assistant.ToUpper() }
-$fTitle = New-Object System.Drawing.Font("Bahnschrift", 26, [System.Drawing.GraphicsUnit]::Pixel)
-$fMono = New-Object System.Drawing.Font("Consolas", 14, [System.Drawing.GraphicsUnit]::Pixel)
-$tx = 1600; $ty = 1290   # under the J art
-$g.DrawString($title, $fTitle, (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(150, 246, 236, 222))), $tx, ($ty - 36))
-$g.DrawString("NEURAL LINK  //  ACTIVE   $Dot   CODEX CHANNEL", $fMono, (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(120, 255, 194, 92))), $tx, $ty)
-$g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(190, 255, 77, 61))), ($tx - 20), ($ty + 4), 9, 9)
-$g.Dispose()
 Get-ChildItem $InstallDir -Filter "backdrop-*.png" -ErrorAction SilentlyContinue | Remove-Item -Force
-$backdrop = Join-Path $InstallDir ("backdrop-{0:yyyyMMddHHmmss}.png" -f (Get-Date))   # new name each time: Terminal caches images by path
-$bmp.Save($backdrop, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+function New-Backdrop($channel, $tag) {
+  $img = [System.Drawing.Image]::FromFile((Join-Path $Kit "assets\backdrop-base.png"))
+  $bmp = New-Object System.Drawing.Bitmap $img
+  $img.Dispose()
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = "AntiAlias"; $g.TextRenderingHint = "AntiAliasGridFit"
+  $fTitle = New-Object System.Drawing.Font("Bahnschrift", 26, [System.Drawing.GraphicsUnit]::Pixel)
+  $fMono = New-Object System.Drawing.Font("Consolas", 14, [System.Drawing.GraphicsUnit]::Pixel)
+  $tx = 1600; $ty = 1290   # under the J art
+  $g.DrawString($title, $fTitle, (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(150, 246, 236, 222))), $tx, ($ty - 36))
+  $g.DrawString("NEURAL LINK  //  ACTIVE   $Dot   $channel CHANNEL", $fMono, (New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(120, 255, 194, 92))), $tx, $ty)
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(190, 255, 77, 61))), ($tx - 20), ($ty + 4), 9, 9)
+  $g.Dispose()
+  $path = Join-Path $InstallDir ("backdrop-{0}{1:yyyyMMddHHmmss}.png" -f $tag, (Get-Date))   # new name each time: Terminal caches images by path
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  return $path
+}
+$backdrop = $null; $backdropClaude = $null
+if ($codex) { $backdrop = New-Backdrop "CODEX" "" }
+if ($claude) { $backdropClaude = New-Backdrop "CLAUDE" "claude-" }
 Copy-Item (Join-Path $Kit "assets\jarvis.ico") (Join-Path $InstallDir "jarvis.ico") -Force
 Say "  + Backdrop: $title" "Green"
 
-# --- 4. Windows Terminal profile + colour scheme (a fragment: your own settings.json is not touched) ---
-$cmd = "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir 'voice\launch.ps1')`""
-$profileName = "$Assistant $Dot Codex"
-$frag = [ordered]@{
-  profiles = @([ordered]@{
-    guid = "{7d3a2f4e-5b1c-4c8e-9a6d-1f0e2b3c4d5e}"
-    name = $profileName
-    commandline = $cmd
+# --- 4. Windows Terminal profile(s) + colour scheme (a fragment: your own settings.json is not touched) ---
+function New-JarvisProfile($guid, $name, $script, $image) {
+  [ordered]@{
+    guid = $guid
+    name = $name
+    commandline = "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir "voice\$script")`""
     startingDirectory = "%USERPROFILE%"
     icon = (Join-Path $InstallDir "jarvis.ico").Replace("\", "/")
     colorScheme = "Terminal Jarvis"
-    backgroundImage = $backdrop.Replace("\", "/")
+    backgroundImage = $image.Replace("\", "/")
     backgroundImageStretchMode = "uniformToFill"
     backgroundImageAlignment = "bottomRight"
     backgroundImageOpacity = 1.0
@@ -132,7 +158,16 @@ $frag = [ordered]@{
     cursorShape = "filledBox"
     tabTitle = $Assistant
     suppressApplicationTitle = $true   # keeps the window title = assistant name (push-to-talk only acts in this window)
-  })
+  }
+}
+$ClaudeGuid = "{9c41e7b2-3d6a-4f1e-8b25-6a7d0c1f2e3a}"
+$profileName = "$Assistant $Dot Codex"
+$profileNameClaude = "$Assistant $Dot Claude"
+$profs = @()
+if ($claude) { $profs += New-JarvisProfile $ClaudeGuid $profileNameClaude "launch-claude.ps1" $backdropClaude }
+if ($codex) { $profs += New-JarvisProfile "{7d3a2f4e-5b1c-4c8e-9a6d-1f0e2b3c4d5e}" $profileName "launch.ps1" $backdrop }
+$frag = [ordered]@{
+  profiles = $profs
   # colours taken from the J art: navy ground, warm white text, gold cursor, arc-reactor cyan, armour red
   schemes = @([ordered]@{
     name = "Terminal Jarvis"; background = "#06101B"; foreground = "#EAF1F8"; cursorColor = "#FFC247"; selectionBackground = "#5A2A1E"
@@ -142,29 +177,37 @@ $frag = [ordered]@{
 }
 New-Item -ItemType Directory -Force $FragDir | Out-Null
 [IO.File]::WriteAllText((Join-Path $FragDir "terminal-jarvis.json"), ($frag | ConvertTo-Json -Depth 6), $Utf8)
-Say "  + Windows Terminal profile: '$profileName'" "Green"
+Say ("  + Windows Terminal profile(s): " + (($profs | ForEach-Object { "'" + $_.name + "'" }) -join ", ")) "Green"
 
-# --- 5. desktop shortcut that opens straight into it ---------------------------
+# --- 5. desktop shortcut(s) that open straight into it (by profile GUID, so the name's dot can't break it) ---
 $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
-if ($wt) {
-  $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "$Assistant (Codex).lnk"
+function New-JarvisShortcut($label, $guid) {
+  $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "$Assistant ($label).lnk"
   $sh = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
   $sh.TargetPath = $wt.Source
-  $sh.Arguments = "-p `"$profileName`""
+  $sh.Arguments = "-p $guid"
   $sh.IconLocation = (Join-Path $InstallDir "jarvis.ico")
   $sh.Save()
-  $state.shortcut = $lnk
-  Say "  + Desktop shortcut: $Assistant (Codex)" "Green"
+  Say "  + Desktop shortcut: $Assistant ($label)" "Green"
+  return $lnk
+}
+if ($wt) {
+  if ($codex) { $state.shortcut = New-JarvisShortcut "Codex" "{7d3a2f4e-5b1c-4c8e-9a6d-1f0e2b3c4d5e}" }
+  if ($claude) { $state.shortcut_claude = New-JarvisShortcut "Claude" $ClaudeGuid }
 }
 
-# --- 5b. typing "codex" anywhere opens Jarvis: a tiny codex.cmd placed first on your user PATH --------------
+# --- 5b. commands: "jarvis" opens the Claude Code Jarvis; typing "codex" opens the Codex Jarvis --------------
 if (Test-Path (Join-Path $InstallDir "voice")) { Remove-Item (Join-Path $InstallDir "voice") -Recurse -Force }
 Copy-Item (Join-Path $Kit "voice") (Join-Path $InstallDir "voice") -Recurse -Force
 New-Item -ItemType Directory -Force $ShimDir | Out-Null
-Copy-Item (Join-Path $Kit "voice\codex.cmd") (Join-Path $ShimDir "codex.cmd") -Force
+Get-ChildItem $ShimDir -Filter "*.cmd" -ErrorAction SilentlyContinue | Remove-Item -Force
+if ($codex) { Copy-Item (Join-Path $Kit "voice\codex.cmd") (Join-Path $ShimDir "codex.cmd") -Force }
+if ($claude) { Copy-Item (Join-Path $Kit "voice\jarvis.cmd") (Join-Path $ShimDir "jarvis.cmd") -Force }
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $parts = @($userPath -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ne $ShimDir.TrimEnd('\')) })
 [Environment]::SetEnvironmentVariable("Path", (@($ShimDir) + $parts) -join ';', "User")
+if ($claude) { Say "  + Type 'jarvis' in any terminal and $Assistant (Claude Code) opens" "Green" }
+if ($codex) {
 Say "  + Type 'codex' in any terminal and $Assistant opens (scripts like 'codex exec' stay plain Codex)" "Green"
 
 # PATH order alone isn't enough: Windows searches the SYSTEM path before the user path, so a Codex installed
@@ -238,6 +281,7 @@ if ($firstHit -and ((Split-Path -Parent $firstHit).TrimEnd('\') -ne $ShimDir.Tri
   Say "  ! Note: Command Prompt (cmd) will still run plain Codex ($firstHit comes first on the system PATH)." "DarkGray"
   Say "    PowerShell and the desktop shortcut open $Assistant; that's where to use it." "DarkGray"
 }
+}   # end Codex-only launcher setup
 
 # --- 6. voice: speaks the opening of each Codex reply (Codex "Stop" hook in ~/.codex/hooks.json) ---------
 $JarvisVoiceId = "05b36da8574341d0803391491850db20"   # public "Jarvis" voice on fish.audio
@@ -275,8 +319,15 @@ if ($Voice -eq "fish") {
   $state.fish_model = $(if ($FishModel) { $FishModel } else { "s2.1-pro-free" })
   $state.fish_key_slot = $FishKeySlot
 }
-$hooksFile = Join-Path $CodexDir "hooks.json"
 $hookCmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $InstallDir "voice\speak.ps1") + '"'
+if ($claude) {
+  # Claude Code: a settings file passed with --settings by the Jarvis profile only (your ~/.claude settings are untouched)
+  $cs = [ordered]@{ hooks = [ordered]@{} }
+  if ($Voice -ne "none") { $cs.hooks.Stop = @([ordered]@{ hooks = @([ordered]@{ type = "command"; command = $hookCmd; timeout = 15 }) }) }
+  [IO.File]::WriteAllText((Join-Path $InstallDir "claude-settings.json"), (ConvertTo-Json $cs -Depth 10), $Utf8)
+}
+if ($codex) {
+$hooksFile = Join-Path $CodexDir "hooks.json"
 $hooks = $null
 if (Test-Path $hooksFile) {
   Copy-Item $hooksFile (Join-Path $InstallDir "hooks.json.backup") -Force
@@ -291,12 +342,13 @@ if ($hooks.hooks.PSObject.Properties["Stop"]) {
 if ($Voice -ne "none") { $stop += [pscustomobject]@{ hooks = @([pscustomobject]@{ type = "command"; command = $hookCmd; timeout = 15 }) } }
 if ($hooks.hooks.PSObject.Properties["Stop"]) { $hooks.hooks.Stop = $stop } else { $hooks.hooks | Add-Member -NotePropertyName Stop -NotePropertyValue $stop }
 [IO.File]::WriteAllText($hooksFile, (ConvertTo-Json $hooks -Depth 10), $Utf8)
+}
 Say "  + Voice: $Voice" "Green"
 
 # --- 7. push-to-talk: hold a key in the Jarvis window -> Windows voice typing -> release sends it -------------
 if (-not $PttKey) {
   Say ""
-  Say "  Push-to-talk: hold a key in the $Assistant window and speak; let go and it's sent to Codex."
+  Say "  Push-to-talk: hold a key in the $Assistant window and speak; let go and it's sent."
   Say "    rightalt (default) / capslock / f8 / f9 / scrolllock / none"
   $PttKey = Ask "  Talk key" "rightalt"
 }
@@ -352,16 +404,20 @@ if ($state.ptt_key -ne "none") {
     Say "  + Push-to-talk: hold $($state.ptt_key.ToUpper()) in the $Assistant window (uses Windows voice typing; first time, Windows may ask to turn it on)" "Green"
   }
 }
-Say "  + Status readout: $Assistant, model and your usage-limit bars, pinned beside the tabs" "Green"
+Say "  + Status readout: $Assistant and the model (plus usage-limit bars for Codex), pinned beside the tabs" "Green"
 
+# keep the mic route a previous install found working (ears.py saves it after a successful test)
+$oldState = Join-Path $InstallDir "state.json"
+if (Test-Path $oldState) { try { $o = Get-Content $oldState -Raw | ConvertFrom-Json; if ($o.mic_api) { $state.mic_api = $o.mic_api } } catch { } }
 [IO.File]::WriteAllText((Join-Path $InstallDir "state.json"), ($state | ConvertTo-Json), $Utf8)
 Say ""
-Say "  $Assistant is online, $Address. Close ALL Windows Terminal windows once, then just type  codex  -" "White"
-Say "  or use the '$Assistant (Codex)' desktop shortcut. (The Codex desktop app gets the persona only.)" "White"
-if ($Voice -ne "none") {
+Say "  $Assistant is online, $Address. Close ALL Windows Terminal windows once, then:" "White"
+if ($claude) { Say "    Claude Code:  type  jarvis  in any terminal, or use the '$Assistant (Claude)' desktop shortcut." "White" }
+if ($codex) { Say "    Codex:        type  codex  in any terminal, or use the '$Assistant (Codex)' desktop shortcut." "White" }
+if ($codex -and $Voice -ne "none") {
   Say "  ONE-TIME STEP for the voice: in Codex type  /hooks  and trust the Terminal Jarvis 'Stop' hook." "Yellow"
   Say "  (Codex never runs a new hook until you approve it - that's a Codex security rule.)" "DarkGray"
 }
 Say "  New profile not in the Terminal dropdown yet? Close ALL Windows Terminal windows once and reopen." "DarkGray"
-Say "  (Restart any open Codex sessions to pick up the persona and status bar.  Undo everything: uninstall.ps1)" "DarkGray"
+Say "  (Undo everything: uninstall.ps1 in the kit, or re-run this installer to change names/voice.)" "DarkGray"
 Say ""

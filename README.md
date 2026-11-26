@@ -1,6 +1,11 @@
-# Terminal Jarvis — Codex edition
+# Terminal Jarvis — Claude Code + Codex
 
-Turns the **Codex CLI** on **Windows** and **macOS** into Jarvis:
+Turns **Claude Code** (Windows) and the **Codex CLI** (Windows and macOS) into Jarvis. The Windows installer finds whichever you have and sets up both if you have both.
+
+### Claude Code (Windows) in short
+Paste the one-line install below. Then type **`jarvis`** in any terminal, or double-click **Jarvis (Claude)** on the desktop. You get the Jarvis tab (colours, backdrop, greeting), the persona, spoken replies, local push-to-talk on **Right Alt**, and a status chip showing the model. The persona and voice hook load only in the Jarvis tab (via `--append-system-prompt-file` and `--settings`), so plain `claude` and your `~/.claude` settings stay untouched. Needs Claude Code installed and signed in (`irm https://claude.ai/install.ps1 | iex`, then run `claude` once).
+
+The rest of this page describes the Codex side:
 
 - **Persona** — every Codex session talks like a composed, quick-witted AI chief of staff, using your name.
 - **Status bar** — the model, your **5-hour** and **weekly** usage limits, context left and the current folder, always visible at the bottom.
@@ -14,7 +19,7 @@ Nothing uploaded, no accounts: Codex keeps using **your own** ChatGPT login and 
 
 ## Requirements
 - Windows 10/11 with **Windows Terminal** (Microsoft Store)
-- **Codex CLI** signed in (`npm i -g @openai/codex`, then run `codex` once and log in). Codex 0.101 or newer.
+- **Claude Code** and/or the **Codex CLI**, signed in (Claude: `irm https://claude.ai/install.ps1 | iex`; Codex: `npm i -g @openai/codex`, Codex 0.101 or newer). Run it once and log in.
 
 ## Quick install (one line)
 Open **PowerShell** and paste:

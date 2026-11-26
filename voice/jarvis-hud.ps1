@@ -5,7 +5,7 @@
 #  2. runs push-to-talk: hold the talk key in the Jarvis window -> Windows voice typing; release -> sent.
 # It only acts on the Windows Terminal window titled with the assistant's name, and quits ~20 s after the
 # last such window closes. Nothing is sent anywhere.
-param([switch]$NoPtt)
+param([switch]$NoPtt, [string]$Agent = "codex")
 $ErrorActionPreference = "Stop"
 $Dir = Join-Path $env:LOCALAPPDATA "TerminalJarvis"
 $state = Get-Content (Join-Path $Dir "state.json") -Raw | ConvertFrom-Json
@@ -38,7 +38,8 @@ public class TJHud : Form {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 
-  static string Title; static string Codex;
+  static string Title; static string Codex; public static string Agent = "codex";
+  static string ClaudeProjects { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects"); } }
   List<KeyValuePair<string, Color>> segs = new List<KeyValuePair<string, Color>>();
   System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer(), data = new System.Windows.Forms.Timer();
   DateTime lastSeen = DateTime.Now; float scale = 1f; Font font, tfont;
@@ -248,6 +249,18 @@ public class TJHud : Form {
   }
   public static string Newest() {
     string best = null; DateTime bt = DateTime.MinValue;
+    if (Agent == "claude") {   // Claude Code: ~/.claude/projects/<project>/<session>.jsonl, newest write wins
+      try {
+        if (!Directory.Exists(ClaudeProjects)) return null;
+        foreach (var d in Directory.GetDirectories(ClaudeProjects)) {
+          if (Directory.GetLastWriteTime(d) < DateTime.Now.AddDays(-3)) { bool fresh = false;
+            foreach (var f in Directory.GetFiles(d, "*.jsonl")) if (File.GetLastWriteTime(f) > DateTime.Now.AddDays(-3)) { fresh = true; break; }
+            if (!fresh) continue; }
+          foreach (var f in Directory.GetFiles(d, "*.jsonl")) { var t = File.GetLastWriteTime(f); if (t > bt) { bt = t; best = f; } }
+        }
+      } catch { }
+      return best;
+    }
     for (int d = 0; d < 3; d++) {
       var day = DateTime.Now.AddDays(-d);
       string dir = Path.Combine(Codex, "sessions", day.ToString("yyyy"), day.ToString("MM"), day.ToString("dd"));
@@ -435,5 +448,6 @@ public static class TJPtt {
 "@
 $engine = if ($state.ptt_engine) { [string]$state.ptt_engine } else { "windows" }
 $uv = [string]$state.uv_exe
+[TJHud]::Agent = $Agent.ToLower()
 [TJPtt]::Install([uint32]$vk, $engine, $uv, (Join-Path $Dir "voice\ears.py"), (Join-Path $Dir "state.json"), ($state.ptt_auto_send -ne $false))
 [TJHud]::Start([string]$state.assistant)

@@ -1,4 +1,4 @@
-# Terminal Jarvis for Codex - uninstaller. Removes the persona block, the status bar line, the Terminal profile,
+# Terminal Jarvis (Codex + Claude Code) - uninstaller. Removes the persona block, the status bar line, the Terminal profile,
 # the shortcut and the installed files. Anything else in your Codex files is left as it was.
 # Run:  powershell -ExecutionPolicy Bypass -File uninstall.ps1
 $ErrorActionPreference = "Stop"
@@ -66,6 +66,6 @@ foreach ($pf in @((Join-Path $docs "WindowsPowerShell\profile.ps1"), (Join-Path 
 
 if ($state.fish_key_slot -eq "terminal-jarvis-fish") { cmdkey /delete:terminal-jarvis-fish | Out-Null }
 if (Test-Path $FragDir) { Remove-Item $FragDir -Recurse -Force }
-if ($state.shortcut -and (Test-Path $state.shortcut)) { Remove-Item $state.shortcut -Force }
+foreach ($s in @($state.shortcut, $state.shortcut_claude)) { if ($s -and (Test-Path $s)) { Remove-Item $s -Force } }
 if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
-Write-Host "  Terminal Jarvis removed. Codex is back to normal." -ForegroundColor Green
+Write-Host "  Terminal Jarvis removed. Codex and Claude Code are back to normal." -ForegroundColor Green
